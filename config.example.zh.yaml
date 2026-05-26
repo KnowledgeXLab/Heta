@@ -83,14 +83,14 @@ hetadb:
 
   llm:
     <<: *dashscope
-    model: "Qwen/Qwen3-32B"
+    model: "qwen3.5-flash"
     max_concurrent_requests: 10
     max_retries: 3
     timeout: 120
 
   vlm:
     <<: *dashscope
-    model: "qwen3.5-plus"
+    model: "qwen3.5-flash"
     max_concurrent_requests: 10
     max_retries: 5
     timeout: 120
@@ -156,7 +156,7 @@ hetamem:
   memorykb:
     llm:
       <<: *dashscope
-      model: "qwen-plus"
+      model: "qwen3.5-flash"
 
     embedding:
       <<: *dashscope
@@ -168,7 +168,7 @@ hetamem:
       provider: "openai"
       config:
         <<: *dashscope
-        model: "qwen3-max"
+        model: "qwen3.5-flash"
 
     embedder:
       provider: "openai"
@@ -210,14 +210,14 @@ hetagen:
 
   llm:
     <<: *dashscope
-    model: "Qwen/Qwen3-32B"
+    model: "qwen3.5-flash"
     max_concurrent_requests: 10
     max_retries: 5
     timeout: 120
 
   vlm:
-    <<: *siliconflow
-    model: "Qwen/Qwen3-VL-32B-Instruct"
+    <<: *dashscope
+    model: "qwen3.5-flash"
     max_concurrent_requests: 10
     max_retries: 5
     timeout: 120
@@ -261,6 +261,6 @@ hetawiki:
     # Needs long-context support — documents can be tens of thousands of tokens.
     # Timeout is intentionally high: large documents take time.
     <<: *dashscope
-    model: "Qwen/Qwen3-32B"
+    model: "qwen3.5-flash"
     timeout: 300
     max_retries: 2
