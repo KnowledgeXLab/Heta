@@ -3,6 +3,8 @@ FROM python:3.10-slim
 ARG DEBIAN_MIRROR=
 ARG PIP_INDEX_URL=
 ARG PIP_TRUSTED_HOST=
+ARG PIP_DEFAULT_TIMEOUT=60
+ARG PIP_RETRIES=10
 
 # System dependencies for ML libs (easyocr, pillow, opencv, docling, mineru)
 RUN set -eux; \
@@ -32,10 +34,10 @@ WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src/ ./src/
 RUN set -eux; \
-    pip_args="--no-cache-dir"; \
+    pip_args="--no-cache-dir --default-timeout ${PIP_DEFAULT_TIMEOUT} --retries ${PIP_RETRIES}"; \
     if [ -n "$PIP_INDEX_URL" ]; then pip_args="$pip_args --index-url $PIP_INDEX_URL"; fi; \
     if [ -n "$PIP_TRUSTED_HOST" ]; then pip_args="$pip_args --trusted-host $PIP_TRUSTED_HOST"; fi; \
-    python -m pip install $pip_args -e .
+    python -m pip install $pip_args --no-build-isolation -e .
 
 EXPOSE 8000
 
