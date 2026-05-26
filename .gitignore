@@ -10,6 +10,7 @@ log/
 logs/
 /MemoryKB/
 /workspace
+little_heta/
 
 # User config (copy from config.example.yaml — never commit real API keys)
 config.yaml
