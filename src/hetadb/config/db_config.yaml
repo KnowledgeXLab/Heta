@@ -61,7 +61,7 @@ parameter:
     merge_threshold: 0.05
 
     # Maximum number of iterative chunk-merge rounds.
-    max_rounds: 10
+    max_rounds: 0
 
     # Number of top merge candidates actually passed into the merge LLM prompt.
     # This is intentionally much smaller than top_k.
@@ -106,7 +106,7 @@ parameter:
     llm_batch_size: 70
 
     # Maximum number of iterative dedup / merge rounds.
-    max_rounds: 10
+    max_rounds: 1
 
     # Batch size used in Milvus-assisted final dedup.
     milvus_dedup_batch_size: 100

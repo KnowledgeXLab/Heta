@@ -604,15 +604,14 @@ def run_merge_rounds(
     and the local init.json mapping.  Round 1 uses ``merge_and_refine_prompt``
     (focused on deduplication); later rounds use ``merge_prompt`` (broader
     consolidation).  The loop stops when the per-round merge ratio falls
-    below ``merge_threshold`` or ``max_rounds`` is reached.
+    below ``merge_threshold`` or ``max_rounds`` is reached.  Setting
+    ``max_rounds`` to zero skips LLM merging but still writes ``init.json`` so
+    the downstream rechunk stage can process the original chunks.
     """
     logger.info("Starting merge rounds for collection: %s", collection_name)
 
-    connect_milvus()
-
-    collection = Collection(collection_name)
-    collection.load()
-    logger.info("Collection %s loaded", collection_name)
+    if max_rounds < 0:
+        raise ValueError("max_rounds must be >= 0")
 
     data = get_init_mapping(Path(chunks_path))
 
@@ -623,6 +622,20 @@ def run_merge_rounds(
     if total_chunks == 0:
         logger.warning("No chunks to merge, skipping")
         return
+
+    if max_rounds == 0:
+        save_init_json(str(Path(chunks_path) / "init.json"), data)
+        logger.info(
+            "Chunk merge disabled (max_rounds=0); retained %s original chunks",
+            total_chunks,
+        )
+        return
+
+    connect_milvus()
+
+    collection = Collection(collection_name)
+    collection.load()
+    logger.info("Collection %s loaded", collection_name)
 
     overall_merged = 0
 
