@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 _DESCRIPTION_MAX_LEN = 4096
 _NODENAME_MAX_LEN = 1024
+_MILVUS_INSERT_BATCH_SIZE = 1000
 
 
 # ---------------------------------------------------------------------------
@@ -255,11 +256,15 @@ def milvus_to_nodes_record_format(milvus_data: dict[str, Any]) -> dict[str, Any]
 
 
 def insert_nodes_records_to_milvus(
-    collection: Collection, records: list[dict[str, Any]],
+    collection: Collection,
+    records: list[dict[str, Any]],
+    batch_size: int = _MILVUS_INSERT_BATCH_SIZE,
 ) -> None:
-    """Batch-insert node records into Milvus, skipping invalid embeddings."""
+    """Insert node records into Milvus in bounded gRPC batches."""
     if not records:
         return
+    if batch_size <= 0:
+        raise ValueError("Milvus insert batch_size must be greater than zero")
 
     emb_dim = None
     for field in collection.schema.fields:
@@ -285,18 +290,28 @@ def insert_nodes_records_to_milvus(
             f"dimension {emb_dim}"
         )
 
-    milvus_data = [milvus_to_nodes_record_format(r) for r in valid_records]
-
-    ids = [d["id"] for d in milvus_data]
-    nodenames = [d["nodename"] for d in milvus_data]
-    descriptions = [d["description"] for d in milvus_data]
-    types = [d.get("type") or "" for d in milvus_data]
-    subtypes = [d.get("subtype") or "" for d in milvus_data]
-    attrs = [d["attr"] for d in milvus_data]
-    embeddings = [d["embedding"] for d in milvus_data]
-
+    total_batches = (len(valid_records) + batch_size - 1) // batch_size
     try:
-        collection.insert([ids, nodenames, descriptions, types, subtypes, attrs, embeddings])
+        for batch_index, start in enumerate(
+            range(0, len(valid_records), batch_size), start=1,
+        ):
+            batch = [
+                milvus_to_nodes_record_format(record)
+                for record in valid_records[start : start + batch_size]
+            ]
+            collection.insert([
+                [row["id"] for row in batch],
+                [row["nodename"] for row in batch],
+                [row["description"] for row in batch],
+                [row.get("type") or "" for row in batch],
+                [row.get("subtype") or "" for row in batch],
+                [row["attr"] for row in batch],
+                [row["embedding"] for row in batch],
+            ])
+            logger.info(
+                "Inserted node batch %d/%d into Milvus (%d records)",
+                batch_index, total_batches, len(batch),
+            )
         collection.flush()
         logger.info(
             "Inserted %d node records into Milvus (dropped %d invalid)",
@@ -398,11 +413,15 @@ def rel_record_to_milvus_format(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def insert_relations_to_milvus(
-    collection: Collection, records: list[dict[str, Any]],
+    collection: Collection,
+    records: list[dict[str, Any]],
+    batch_size: int = _MILVUS_INSERT_BATCH_SIZE,
 ) -> None:
-    """Batch-insert relation records into Milvus, skipping invalid embeddings."""
+    """Insert relation records into Milvus in bounded gRPC batches."""
     if not records:
         return
+    if batch_size <= 0:
+        raise ValueError("Milvus insert batch_size must be greater than zero")
 
     emb_dim = None
     for field in collection.schema.fields:
@@ -428,17 +447,28 @@ def insert_relations_to_milvus(
             f"dimension {emb_dim}"
         )
 
-    rows = [rel_record_to_milvus_format(r) for r in valid_records]
-    ids = [r["id"] for r in rows]
-    node1s = [r["node1"] for r in rows]
-    node2s = [r["node2"] for r in rows]
-    relations = [r["relation"] for r in rows]
-    types = [r.get("type") or "" for r in rows]
-    descriptions = [r["description"] for r in rows]
-    embeddings = [r["embedding"] for r in rows]
-
+    total_batches = (len(valid_records) + batch_size - 1) // batch_size
     try:
-        collection.insert([ids, node1s, node2s, relations, types, descriptions, embeddings])
+        for batch_index, start in enumerate(
+            range(0, len(valid_records), batch_size), start=1,
+        ):
+            batch = [
+                rel_record_to_milvus_format(record)
+                for record in valid_records[start : start + batch_size]
+            ]
+            collection.insert([
+                [row["id"] for row in batch],
+                [row["node1"] for row in batch],
+                [row["node2"] for row in batch],
+                [row["relation"] for row in batch],
+                [row.get("type") or "" for row in batch],
+                [row["description"] for row in batch],
+                [row["embedding"] for row in batch],
+            ])
+            logger.info(
+                "Inserted relation batch %d/%d into Milvus (%d records)",
+                batch_index, total_batches, len(batch),
+            )
         collection.flush()
         logger.info(
             "Inserted %d relation records into Milvus (dropped %d invalid)",
