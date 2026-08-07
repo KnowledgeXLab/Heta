@@ -12,7 +12,7 @@ import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import yaml
 
@@ -735,6 +735,7 @@ def _run_mode0_pipeline(
     dataset: str,
     schema_name: str | None = None,
     cancel_token: "threading.Event | None" = None,
+    parse_stage_runner: Callable[[Any, ParseConfig], Any] | None = None,
 ) -> None:
     """Mode 0 pipeline: parse → chunk → graph → dedup → embed.
 
@@ -745,6 +746,7 @@ def _run_mode0_pipeline(
 
     config = _get_processor_config()
     paths = DatasetPaths(workspace_root=workspace_root, kb_name=kb_name, dataset=dataset)
+    parse_stage_runner = parse_stage_runner or run_parse_stage
 
     # Resolve custom entity schema without mutating the shared cached config.
     entity_schema_str = ""
@@ -759,7 +761,7 @@ def _run_mode0_pipeline(
         (
             0.10,
             "file parsing",
-            lambda: run_parse_stage(
+            lambda: parse_stage_runner(
                 build_parse_paths(workspace_root, kb_name, dataset),
                 ParseConfig(
                     llm_client=config.llm_client,
@@ -854,6 +856,7 @@ def run_file_processing(
     mode: int = 0,
     schema_name: str | None = None,
     cancel_token: "threading.Event | None" = None,
+    parse_stage_runner: Callable[[Any, ParseConfig], Any] | None = None,
 ) -> None:
     """Run document processing as a background task.
 
@@ -866,6 +869,10 @@ def run_file_processing(
         cancel_token: threading.Event supplied by the task store.  When set,
             the pipeline stops at the next stage boundary, rolls back, and
             marks the task CANCELLED.
+        parse_stage_runner: Optional parse-stage implementation.  The default
+            remains the production raw-file parser; internal callers such as
+            offline evaluations may inject a source-specific converter that
+            writes the same UnifiedDoc artifacts.
     """
     import traceback
     from common.tasks import TaskStatus, update_task
@@ -889,6 +896,7 @@ def run_file_processing(
             _run_mode0_pipeline(
                 task_id, workspace_root, kb_name, dataset, schema_name,
                 cancel_token=cancel_token,
+                parse_stage_runner=parse_stage_runner,
             )
 
         # If the pipeline was cancelled or failed early (e.g. no parseable files),

@@ -80,11 +80,11 @@ parameter:
 
     # Number of chunk records buffered before graph extraction flushes node and
     # relation data to disk.
-    batch_size: 2000
+    batch_size: 500
 
     # Concurrent LLM workers used by batch_extract_kg_from_chunks.
     # This is one of the main throughput / API-pressure controls.
-    max_workers: 200
+    max_workers: 40
 
     # Maximum output file size for node/relation JSONL rolling.
     # Used by the graph extraction file managers, not by input chunk loading.
