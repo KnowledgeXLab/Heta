@@ -87,6 +87,19 @@ def ensure_nodes_collection(collection_name: str, dim: int = 1024) -> Collection
     if utility.has_collection(collection_name):
         logger.info("Collection %s already exists", collection_name)
         collection = Collection(collection_name)
+        actual_dim = next(
+            (
+                field.params.get("dim")
+                for field in collection.schema.fields
+                if field.name == "embedding"
+            ),
+            None,
+        )
+        if actual_dim is None or int(actual_dim) != dim:
+            raise ValueError(
+                f"Milvus collection '{collection_name}' embedding dimension is "
+                f"{actual_dim}, expected {dim}; drop and rebuild the collection"
+            )
         collection.load()
         return collection
 
@@ -116,6 +129,19 @@ def ensure_rel_collection(collection_name: str, dim: int = 1024) -> Collection:
     if utility.has_collection(collection_name):
         logger.info("Collection %s already exists", collection_name)
         collection = Collection(collection_name)
+        actual_dim = next(
+            (
+                field.params.get("dim")
+                for field in collection.schema.fields
+                if field.name == "embedding"
+            ),
+            None,
+        )
+        if actual_dim is None or int(actual_dim) != dim:
+            raise ValueError(
+                f"Milvus collection '{collection_name}' embedding dimension is "
+                f"{actual_dim}, expected {dim}; drop and rebuild the collection"
+            )
         collection.load()
         return collection
 
@@ -254,8 +280,10 @@ def insert_nodes_records_to_milvus(
         valid_records.append(rec)
 
     if not valid_records:
-        logger.warning("No valid records to insert")
-        return
+        raise ValueError(
+            f"All {dropped} node records have invalid embeddings for Milvus "
+            f"dimension {emb_dim}"
+        )
 
     milvus_data = [milvus_to_nodes_record_format(r) for r in valid_records]
 
@@ -395,8 +423,10 @@ def insert_relations_to_milvus(
         valid_records.append(rec)
 
     if not valid_records:
-        logger.warning("No valid records to insert")
-        return
+        raise ValueError(
+            f"All {dropped} relation records have invalid embeddings for Milvus "
+            f"dimension {emb_dim}"
+        )
 
     rows = [rel_record_to_milvus_format(r) for r in valid_records]
     ids = [r["id"] for r in rows]

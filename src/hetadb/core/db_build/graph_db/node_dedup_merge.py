@@ -794,6 +794,7 @@ def run_milvus_dedup(
     merge_cluster_prompt,
     dataset,
     emb_cfg,
+    embedding_dim: int,
     top_k: int,
     batch_size: int,
     max_workers: int,
@@ -813,7 +814,7 @@ def run_milvus_dedup(
 
     if sync_pg:
         create_graph_tables(dataset)
-    collection = ensure_nodes_collection(collection_name)
+    collection = ensure_nodes_collection(collection_name, dim=embedding_dim)
 
     def save_cluster_chunk_relations(records: list[dict[str, Any]], entity_type: str = "entity") -> None:
         """Extract chunk_ids from entity records and save to cluster_chunk_relation table."""
