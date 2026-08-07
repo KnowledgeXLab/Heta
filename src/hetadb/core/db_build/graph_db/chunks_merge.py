@@ -77,23 +77,61 @@ def get_text_embeddings(
     embedding_api_key: str,
     embedding_dim: int,
     api_batch_size: int = 64,
+    max_workers: int = 1,
 ) -> list[list[float]]:
     """Fetch embeddings via the OpenAI-compatible API.
 
     Splits *texts* into chunks of at most *api_batch_size* per request to
-    stay within the API's per-request limit.  Results are concatenated in
-    order so the returned list is always aligned with the input.
+    stay within the API's per-request limit.  Up to *max_workers* requests
+    run concurrently, and results are reassembled in input order.
     """
     url = f"{embedding_api_base.rstrip('/')}/embeddings"
     headers = {
         "Content-Type": "application/json",
         "Authorization": f"Bearer {embedding_api_key}",
     }
-    results: list[list[float]] = []
-    for start in range(0, len(texts), api_batch_size):
-        chunk = texts[start : start + api_batch_size]
-        results.extend(_embed_chunk(chunk, url, headers, embedding_model, embedding_dim, max_retries=3, retry_delay=2))
-    return results
+    batches = [
+        texts[start : start + api_batch_size]
+        for start in range(0, len(texts), api_batch_size)
+    ]
+    if not batches:
+        return []
+
+    worker_count = max(1, min(max_workers, len(batches)))
+    batch_results: list[list[list[float]] | None]
+    if worker_count == 1:
+        batch_results = [
+            _embed_chunk(
+                batch,
+                url,
+                headers,
+                embedding_model,
+                embedding_dim,
+                max_retries=3,
+                retry_delay=2,
+            )
+            for batch in batches
+        ]
+    else:
+        batch_results = [None] * len(batches)
+        with ThreadPoolExecutor(max_workers=worker_count) as executor:
+            future_to_index = {
+                executor.submit(
+                    _embed_chunk,
+                    batch,
+                    url,
+                    headers,
+                    embedding_model,
+                    embedding_dim,
+                    3,
+                    2,
+                ): index
+                for index, batch in enumerate(batches)
+            }
+            for future in as_completed(future_to_index):
+                batch_results[future_to_index[future]] = future.result()
+
+    return [embedding for batch in batch_results if batch is not None for embedding in batch]
 
 
 # ---------------------------------------------------------------------------
@@ -206,9 +244,16 @@ def process_files_with_embedding(
             emb_batch_num = batch_idx // embedding_batch_size + 1
 
             texts = [chunk["text"] for chunk in batch]
-            logger.info("Embedding batch %s/%s: %s texts", emb_batch_num, emb_total_batches, len(texts))
+            logger.info(
+                "Embedding batch %s/%s: %s texts, up to %s concurrent requests",
+                emb_batch_num,
+                emb_total_batches,
+                len(texts),
+                embedding_num_thread,
+            )
             embeddings = get_text_embeddings(
                 texts, embedding_api_base, embedding_model, embedding_api_key, embedding_dim,
+                max_workers=embedding_num_thread,
             )
 
             for chunk, embedding in zip(batch, embeddings):
