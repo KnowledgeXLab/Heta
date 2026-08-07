@@ -16,7 +16,7 @@ import json
 import logging
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -518,6 +518,11 @@ def process_single_chunk(
     }
     removed_ids.append(cid)
     with lock:
+        # Another worker may have consumed this main chunk or one of the
+        # selected candidates while this worker was waiting for the LLM.  Only
+        # one overlapping merge may commit its result.
+        if any(chunk_id in blocked_ids for chunk_id in removed_ids):
+            return None
         blocked_ids.update(removed_ids)
         blocked_ids.add(new_chunk_id)
 
@@ -589,54 +594,97 @@ def run_merge_rounds(
         removed_ids_round: set[str] = set()
         merged_chunks_round: list[dict] = []
 
-        for idx, source_id in enumerate(source_order):
-            chunk_ids = list(data[source_id]["chunk_ids"])
-            if not chunk_ids:
-                continue
+        # A source usually contains only one chunk (for example, 9,104 of the
+        # 9,221 HotpotQA sources do).  Creating and draining a separate executor
+        # per source therefore reduces a nominal 40-worker pool to one active
+        # request most of the time.  Share one bounded pool across the entire
+        # round so chunks from different sources can fill all LLM workers.
+        chunk_ids_by_source = {
+            source_id: list(data[source_id]["chunk_ids"])
+            for source_id in source_order
+            if data[source_id]["chunk_ids"]
+        }
+        jobs = (
+            (source_id, cid, chunk_ids)
+            for source_id, chunk_ids in chunk_ids_by_source.items()
+            for cid in chunk_ids
+        )
+        total_round_chunks = sum(len(chunk_ids) for chunk_ids in chunk_ids_by_source.values())
+        completed_count = 0
+        lock = threading.Lock()
+        blocked_ids = removed_ids_round.copy()
+        results_by_source: dict[str, dict[str, MergeResult]] = {
+            source_id: {} for source_id in chunk_ids_by_source
+        }
+        removed_by_source: dict[str, set[str]] = {
+            source_id: set() for source_id in chunk_ids_by_source
+        }
 
-            logger.info("Source %s (%s chunks) - %s/%s",
-                        source_id, len(chunk_ids), idx + 1, len(source_order))
+        logger.info(
+            "Processing %s chunks from %s sources with up to %s LLM workers",
+            total_round_chunks,
+            len(chunk_ids_by_source),
+            num_threads_param,
+        )
 
-            lock = threading.Lock()
-            blocked_ids = removed_ids_round.copy()
+        # Keep only a small multiple of the worker count queued.  This avoids
+        # allocating one Future per chunk for very large corpora while still
+        # ensuring the executor always has work ready.
+        max_pending = max(num_threads_param * 2, 1)
+        with ThreadPoolExecutor(max_workers=num_threads_param) as ex:
+            future_to_job = {}
 
-            source_removed_ids: set[str] = set()
-            source_results: dict[str, MergeResult] = {}
+            def submit_next() -> bool:
+                try:
+                    source_id, cid, source_chunk_ids = next(jobs)
+                except StopIteration:
+                    return False
+                future = ex.submit(
+                    process_single_chunk,
+                    cid, source_chunk_ids, collection, prompt,
+                    top_k, nprobe, num_topk_param,
+                    embedding_cfg, use_llm, blocked_ids, lock,
+                )
+                future_to_job[future] = (source_id, cid)
+                return True
 
-            with ThreadPoolExecutor(max_workers=num_threads_param) as ex:
-                future_to_cid = {
-                    ex.submit(
-                        process_single_chunk,
-                        cid, chunk_ids, collection, prompt,
-                        top_k, nprobe, num_topk_param,
-                        embedding_cfg, use_llm, blocked_ids, lock,
-                    ): cid
-                    for cid in chunk_ids
-                }
+            for _ in range(max_pending):
+                if not submit_next():
+                    break
 
-                completed_count = 0
-                for fu in as_completed(future_to_cid):
-                    cid = future_to_cid[fu]
-                    res = fu.result()
-
+            while future_to_job:
+                done, _ = wait(future_to_job, return_when=FIRST_COMPLETED)
+                for future in done:
+                    source_id, cid = future_to_job.pop(future)
+                    res = future.result()
                     completed_count += 1
-                    if completed_count % 10 == 0 or completed_count == len(future_to_cid):
-                        logger.info("Completed %s/%s chunks", completed_count, len(future_to_cid))
 
-                    if not res:
-                        continue
+                    if completed_count % 100 == 0 or completed_count == total_round_chunks:
+                        logger.info(
+                            "Completed %s/%s chunks",
+                            completed_count,
+                            total_round_chunks,
+                        )
 
-                    source_results[cid] = res
-                    source_removed_ids.update(res.removed_ids)
-                    merged_this_round += len(res.removed_ids)
+                    if res:
+                        results_by_source[source_id][cid] = res
+                        removed_by_source[source_id].update(res.removed_ids)
+                        newly_removed = set(res.removed_ids) - removed_ids_round
+                        removed_ids_round.update(newly_removed)
+                        merged_this_round += len(newly_removed)
 
-            source_merged_chunks = []
-            for cid in chunk_ids:
-                if cid in source_results:
-                    source_merged_chunks.append(source_results[cid].new_chunk)
+                    submit_next()
+
+        for source_id, chunk_ids in chunk_ids_by_source.items():
+            source_results = results_by_source[source_id]
+            source_removed_ids = removed_by_source[source_id]
+            source_merged_chunks = [
+                source_results[cid].new_chunk
+                for cid in chunk_ids
+                if cid in source_results
+            ]
 
             merged_chunks_round.extend(source_merged_chunks)
-            removed_ids_round.update(source_removed_ids)
 
             original_count = len(data[source_id]["chunk_ids"])
             data[source_id]["chunk_ids"] = [
@@ -644,9 +692,14 @@ def run_merge_rounds(
                 if cid not in source_removed_ids
             ] + [c["chunk_id"] for c in source_merged_chunks]
 
-            logger.info("Source %s: %s -> %s chunks (removed: %s, added: %s)",
-                        source_id, original_count, len(data[source_id]["chunk_ids"]),
-                        len(source_removed_ids), len(source_merged_chunks))
+            logger.debug(
+                "Source %s: %s -> %s chunks (removed: %s, added: %s)",
+                source_id,
+                original_count,
+                len(data[source_id]["chunk_ids"]),
+                len(source_removed_ids),
+                len(source_merged_chunks),
+            )
 
         # Update Milvus
         if removed_ids_round:
