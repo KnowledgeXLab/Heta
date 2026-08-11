@@ -20,6 +20,7 @@ from pymilvus import (
 )
 
 from hetadb.utils.load_config import get_milvus_config
+from hetadb.utils.utils import normalize_description
 
 logger = logging.getLogger(__name__)
 
@@ -227,9 +228,11 @@ def milvus_to_nodes_record_format(milvus_data: dict[str, Any]) -> dict[str, Any]
             extracted[std_name] = value
 
     # Truncate nodename / description to Milvus max_length
-    if len(extracted.get("nodename", "")) > _NODENAME_MAX_LEN:
+    extracted["nodename"] = normalize_description(extracted.get("nodename", ""))
+    extracted["description"] = normalize_description(extracted.get("description", ""))
+    if len(extracted["nodename"]) > _NODENAME_MAX_LEN:
         extracted["nodename"] = extracted["nodename"][:_NODENAME_MAX_LEN]
-    if len(extracted.get("description", "")) > _DESCRIPTION_MAX_LEN:
+    if len(extracted["description"]) > _DESCRIPTION_MAX_LEN:
         extracted["description"] = extracted["description"][:_DESCRIPTION_MAX_LEN]
 
     # Merge extra fields into attr
@@ -392,13 +395,13 @@ def rel_record_to_milvus_format(record: dict[str, Any]) -> dict[str, Any]:
     emb = record.get("embedding", [])
     if not isinstance(emb, list):
         emb = []
-    desc = record.get("Description") or ""
+    desc = normalize_description(record.get("Description"))
     if len(desc) > _DESCRIPTION_MAX_LEN:
         desc = desc[:_DESCRIPTION_MAX_LEN]
-    node1 = record.get("Node1") or ""
+    node1 = normalize_description(record.get("Node1"))
     if len(node1) > _NODENAME_MAX_LEN:
         node1 = node1[:_NODENAME_MAX_LEN]
-    node2 = record.get("Node2") or ""
+    node2 = normalize_description(record.get("Node2"))
     if len(node2) > _NODENAME_MAX_LEN:
         node2 = node2[:_NODENAME_MAX_LEN]
     return {

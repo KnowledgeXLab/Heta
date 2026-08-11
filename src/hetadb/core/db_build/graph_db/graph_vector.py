@@ -16,6 +16,8 @@ import numpy as np
 from openai import OpenAI
 from tqdm import tqdm
 
+from hetadb.utils.utils import normalize_description
+
 logger = logging.getLogger(__name__)
 
 
@@ -296,13 +298,14 @@ def process_file(
             for line in tqdm(f, desc=f"Queueing {file_type} from {jsonl_file.name}"):
                 try:
                     rec = json.loads(line.strip())
-                    desc = (
-                        rec.get("Description")
-                        or rec.get("description")
-                        or rec.get("text")
+                    desc_key = "Description" if "Description" in rec else (
+                        "description" if "description" in rec else None
                     )
-                    if isinstance(desc, list):
-                        desc = ",".join(desc)
+                    desc = rec.get("Description") or rec.get("description") or rec.get("text")
+                    if isinstance(desc, (list, dict)):
+                        desc = normalize_description(desc)
+                        if desc_key:
+                            rec[desc_key] = desc
                     if not desc:
                         desc = rec.get("NodeName") or rec.get("nodename")
                     if not desc:

@@ -20,6 +20,7 @@ from hetadb.core.db_build.graph_db.graph_vector import (
 )
 from hetadb.utils.hash_filename import get_sha256_hash
 from hetadb.utils.utils import (
+    normalize_description,
     normalize_name,
     _parse_llm_response,
     cluster_by_embedding,
@@ -337,6 +338,12 @@ def dedup_relations(
         if chunk_ids:
             merged["chunk_id"] = sorted(chunk_ids)
 
+        if "Description" in merged:
+            merged["Description"] = normalize_description(merged["Description"])
+        for split in split_relations:
+            if "Description" in split:
+                split["Description"] = normalize_description(split["Description"])
+
         desc_text = str(merged.get("Description", ""))
         rel_text = normalize_name(merged.get("Relation", ""))
         type_text = normalize_name(merged.get("Type", ""))
@@ -626,7 +633,7 @@ def run_rel_merge_pipeline(
 
             relation = rel_tpl.get("Relation", "")
             rtype = rel_tpl.get("Type", "")
-            desc = rel_tpl.get("Description", "")
+            desc = normalize_description(rel_tpl.get("Description", ""))
             attr = rel_tpl.get("Attr", {}) or {}
             if not desc:
                 continue
@@ -1002,7 +1009,7 @@ def run_rel_milvus_dedup(
 
             relation = rel_tpl.get("Relation", "")
             rtype = rel_tpl.get("Type", "")
-            desc = rel_tpl.get("Description", "")
+            desc = normalize_description(rel_tpl.get("Description", ""))
             attr = rel_tpl.get("Attr", {}) or {}
             if not desc:
                 continue

@@ -18,6 +18,7 @@ from hetadb.core.db_build.graph_db.graph_vector import (
 )
 from hetadb.utils.hash_filename import get_sha256_hash
 from hetadb.utils.utils import (
+    normalize_description,
     normalize_name,
     _parse_llm_response,
     cluster_by_embedding,
@@ -261,6 +262,12 @@ def dedup_nodes(
 
         if chunk_ids:
             merged["chunk_id"] = sorted(chunk_ids)
+
+        if "Description" in merged:
+            merged["Description"] = normalize_description(merged["Description"])
+        for split in split_entities:
+            if "Description" in split:
+                split["Description"] = normalize_description(split["Description"])
 
         desc_text = str(merged.get("Description", ""))
         merged["Id"] = get_sha256_hash(desc_text)
@@ -539,7 +546,7 @@ def run_merge_pipeline(
             chunk_ids = collect_chunk_ids_by_names(original_names)
 
             llm_entity = llm_entity_map.get(norm_new_name, {})
-            desc_text = (
+            desc_text = normalize_description(
                 llm_entity.get("description")
                 or llm_entity.get("Description")
                 or ""
@@ -554,10 +561,12 @@ def run_merge_pipeline(
             merged_rec = llm_entity.copy()
             merged_rec.update({
                 "NodeName": new_name,
+                "Description": desc_text,
                 "Id": new_id,
                 "chunk_id": chunk_ids,
                 "embedding": new_embedding,
             })
+            merged_rec.pop("description", None)
 
             merged_entities.append(merged_rec)
 
@@ -1019,14 +1028,16 @@ def run_milvus_dedup(
                         seen.add(cid)
                         deduped_chunk_ids.append(cid)
 
-                desc_text = entity.get("description", "") or entity.get("Description", "")
+                desc_text = normalize_description(
+                    entity.get("description", "") or entity.get("Description", "")
+                )
                 new_id = get_sha256_hash(desc_text or entity_name or (original_names[0] if original_names else ""))
 
                 new_embedding = embedding(desc_text or entity_name or (original_names[0] if original_names else ""), **emb_cfg)[0]
                 merged_rec = {
                     "Id": new_id,
                     "NodeName": entity_name,
-                    "Description": entity.get("description", "") or entity.get("Description", ""),
+                    "Description": desc_text,
                     "Type": entity.get("type", "") or (entities[0].get("Type", "") if entities else ""),
                     "SubType": entity.get("subtype", "") or (entities[0].get("SubType", "") if entities else ""),
                     "Attr": entity.get("Attr", {}),

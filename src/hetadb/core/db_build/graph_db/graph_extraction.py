@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from hetadb.utils.hash_filename import get_sha256_hash
+from hetadb.utils.utils import normalize_description
 from common.llm_client import parse_nodes
 
 logger = logging.getLogger(__name__)
@@ -392,11 +393,15 @@ def extract_kg_from_chunk(
 
         for r in rel:
             r["chunk_id"] = chunk_id
+            if "Description" in r:
+                r["Description"] = normalize_description(r["Description"])
             description = r.get("Description", str(r))
             r["Id"] = get_sha256_hash(description)
 
         for n in nodes:
             n["chunk_id"] = chunk_id
+            if "Description" in n:
+                n["Description"] = normalize_description(n["Description"])
             description = n.get("Description", str(n))
             n["Id"] = get_sha256_hash(description)
 

@@ -110,6 +110,26 @@ def clean_str(value: Any, max_len: int | None = None) -> str:
     return text
 
 
+def normalize_description(value: Any) -> str:
+    """Coerce a node/relation ``Description`` value into a plain string.
+
+    LLM extraction and merge steps occasionally emit ``Description`` as a
+    JSON list (or, more rarely, a dict) instead of a string. Downstream
+    consumers (hashing, embedding, Milvus VARCHAR columns) all require a
+    string, so this normalizes at the source: lists are joined element-wise,
+    dicts are serialized, and everything else is stringified.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (list, tuple)):
+        return ",".join(normalize_description(v) for v in value)
+    if isinstance(value, dict):
+        return json.dumps(value, ensure_ascii=False)
+    return str(value)
+
+
 def iter_embedding_records(embedding_dir: Path) -> Iterable[dict[str, Any]]:
     """Stream embedding records from all JSONL files in *embedding_dir*."""
     files = sorted(embedding_dir.glob("*.jsonl"))
