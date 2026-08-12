@@ -155,8 +155,8 @@ hetadb:
   query_defaults:
     top_k: 10
     threshold: 0.0
-    similarity_weight: 1.5
-    occur_weight: 1.0
+    similarity_weight: 1.5  # Set to 0 for pure graph retrieval (skips vector chunk pre-filter)
+    occur_weight: 1.0  # Set to 0 for pure vector retrieval (skips KG retrieval)
     reranker_url: ""  # Optional: fill in your reranker service URL to enable reranking
 
   search_params:

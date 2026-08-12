@@ -134,8 +134,8 @@ hetadb:
   query_defaults:
     top_k: 10
     threshold: 0.0
-    similarity_weight: 1.5
-    occur_weight: 1.0
+    similarity_weight: 1.5  # 设为 0 可启用纯图谱检索（跳过向量 chunk 预筛选）
+    occur_weight: 1.0  # 设为 0 可启用纯向量检索（跳过图谱检索）
     reranker_url: ""    # Optional: fill in your reranker service URL to enable reranking
 
   search_params:

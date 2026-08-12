@@ -249,7 +249,10 @@ def perform_single_dataset_query(
     """Run a full retrieval pipeline against a single dataset.
 
     Stages:
-        1. (parallel) chunk vector pre-filter + KG retrieval
+        1. (parallel) chunk vector pre-filter + KG retrieval — the vector
+           pre-filter is skipped entirely when ``similarity_weight`` is 0
+           (pure graph retrieval), and the KG retrieval is skipped entirely
+           when ``occur_weight`` is 0 (pure vector retrieval); see Stage 3.
         2. (parallel) DB batch lookup + table-level SQL queries
         3. composite chunk scoring → top-K selection
     """
@@ -264,27 +267,48 @@ def perform_single_dataset_query(
         "sql_result": None,
     }
 
+    defaults = get_query_defaults()
+    similarity_weight = defaults["similarity_weight"]
+    occur_weight = defaults["occur_weight"]
+    pure_graph = similarity_weight == 0
+    pure_vector = occur_weight == 0 and not pure_graph
+
     try:
-        # Stage 1: chunk pre-filter + KG retrieval (parallel)
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            future_chunk = pool.submit(
-                optimized_kb_query.get_top_similar_chunks,
-                query=query, top_k=1000, dataset=db_prefix, embedding=embedding,
-            )
-            future_kg = pool.submit(
-                optimized_kb_query.query_kg_source,
+        # Stage 1: chunk pre-filter + KG retrieval — one side is skipped
+        # entirely (not just zero-weighted) in pure_graph/pure_vector mode.
+        if pure_graph:
+            allowed_chunk_ids, precomputed_scores = [], {}
+            kg_res, use_db = optimized_kb_query.query_kg_source(
                 query=query, top_k=top_k, threshold=threshold,
                 dataset=db_prefix, embedding=embedding,
             )
-            allowed_chunk_ids, precomputed_scores = future_chunk.result()
-            kg_res, use_db = future_kg.result()
+        elif pure_vector:
+            kg_res, use_db = [], False
+            allowed_chunk_ids, precomputed_scores = optimized_kb_query.get_top_similar_chunks(
+                query=query, top_k=1000, dataset=db_prefix, embedding=embedding,
+            )
+        else:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                future_chunk = pool.submit(
+                    optimized_kb_query.get_top_similar_chunks,
+                    query=query, top_k=1000, dataset=db_prefix, embedding=embedding,
+                )
+                future_kg = pool.submit(
+                    optimized_kb_query.query_kg_source,
+                    query=query, top_k=top_k, threshold=threshold,
+                    dataset=db_prefix, embedding=embedding,
+                )
+                allowed_chunk_ids, precomputed_scores = future_chunk.result()
+                kg_res, use_db = future_kg.result()
 
         table_nodes = [item for item in kg_res if item.get("type") == "table"]
         logger.info(
             "[%s] use_db=%s, table nodes in kg_res=%d", request_id, use_db, len(table_nodes),
         )
 
-        # Stage 2: DB batch lookup + SQL queries (parallel)
+        # Stage 2: DB batch lookup + SQL queries (parallel). In pure_vector
+        # mode kg_res is empty and use_db is False, so both branches below
+        # are naturally skipped — no entities/relations/SQL results.
         entity_res, relation_res, chunks_res = [], [], []
         sql_results = None
         futures: dict[str, any] = {}
@@ -318,10 +342,10 @@ def perform_single_dataset_query(
 
         # Stage 3: composite chunk scoring over the union of vector-similar
         # and graph-linked chunks, so vector hits aren't dropped just
-        # because they weren't reached by the KG.
-        defaults = get_query_defaults()
-        similarity_weight = defaults["similarity_weight"]
-        occur_weight = defaults["occur_weight"]
+        # because they weren't reached by the KG. In pure_graph mode
+        # allowed_chunk_ids/precomputed_scores are empty, so this collapses to
+        # graph-occurrence-only scoring; in pure_vector mode chunks_res is
+        # empty, so it collapses to vector-similarity-only scoring.
         counter = Counter(chunks_res)
         candidate_ids = set(allowed_chunk_ids) | set(counter)
         chunk_scores = {
@@ -427,15 +451,15 @@ async def perform_knowledge_query(  # noqa: PLR0912, PLR0915
             len(all_chunk_ids), len(all_kg),
         )
 
-        # Global chunk re-scoring
+        # Global chunk re-scoring — per-dataset scores returned above are
+        # already composite (similarity_weight * vector_score + occur_weight
+        # * graph_hits), so we just select the global top-K across datasets
+        # rather than re-applying the weights a second time. Re-applying
+        # similarity_weight here would collapse all rankings to a constant
+        # when similarity_weight == 0 (pure-graph mode), losing the
+        # graph-occurrence signal computed per dataset.
         t_score = time.time()
-        occurrences = Counter(all_chunk_ids)
-        score_dict = {
-            cid: all_chunk_scores.get(cid, 0.0) * similarity_weight
-            + occurrences[cid] * occur_weight
-            for cid in all_chunk_ids
-            if cid in all_chunk_scores
-        }
+        score_dict = dict(all_chunk_scores)
         topk_chunk = get_top_k_items(score_dict, max_results)
         chunk_time = time.time() - t_score
 
