@@ -819,12 +819,17 @@ async def generate_answer_from_content(
     content_texts: list[str],
     request_id: str | None = None,
     source_labels: list[int | None] | None = None,
+    answer_instruction: str | None = None,
 ) -> str:
     """Generate an answer grounded in retrieved *content_texts*.
 
     If *source_labels* is provided (parallel list of citation indices or None),
     each chunk is prefixed with ``[N]`` and the LLM is instructed to use inline
     citations so the response text contains markers like ``[1]``, ``[2]``.
+
+    *answer_instruction*, if given, overrides the default answer-style guidance
+    (e.g. to force a short answer span for evaluation harnesses instead of a
+    full explanatory response).
     """
     if not content_texts:
         logger.warning("[%s] No content_texts provided, cannot generate answer", request_id)
@@ -843,6 +848,12 @@ async def generate_answer_from_content(
             combined_content = "\n\n".join(content_texts)
             citation_instruction = ""
 
+        answer_style_instruction = (
+            answer_instruction
+            if answer_instruction is not None
+            else "如果相关内容不足以回答问题，请说明无法完全回答。"
+        )
+
         prompt = f"""基于以下相关内容，回答用户的问题。
 
 相关内容：
@@ -850,7 +861,7 @@ async def generate_answer_from_content(
 
 用户问题：{query}
 
-请基于上述相关内容，回答用户的问题。如果相关内容不足以回答问题，请说明无法完全回答。{citation_instruction}"""
+请基于上述相关内容，回答用户的问题。{answer_style_instruction}{citation_instruction}"""
 
         _, async_llm = _build_llm_caller()
         t0 = time.time()
