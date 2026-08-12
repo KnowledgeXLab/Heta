@@ -1240,6 +1240,52 @@ async def _rerank_kb_response(params: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Retrieval-only entry point (evaluation / non-chat callers)
+# ---------------------------------------------------------------------------
+
+async def retrieve_knowledge(
+    query: str,
+    top_k: int | None = None,
+    kb_id: str | None = None,
+    kb_name: str | None = None,
+    user_id: str | None = None,
+    max_results: int = 20,
+    request_id: str | None = None,
+    query_mode: str = "naive",
+) -> dict:
+    """Run KB retrieval only, skipping answer generation.
+
+    Unlike :func:`query_chat`, this never invokes the answer-generation LLM —
+    callers that only need raw retrieved content (e.g. the evaluation
+    harness) can use this to avoid paying for generation on every query.
+    There is no retrieval-only equivalent for ``query_mode="direct"`` since
+    that mode performs no retrieval at all.
+    """
+    if request_id is None:
+        request_id = str(uuid.uuid4())
+
+    if query_mode == "naive":
+        result = await perform_knowledge_query(
+            query=query, top_k=top_k, kb_id=kb_id, kb_name=kb_name,
+            user_id=user_id, max_results=max_results, request_id=request_id,
+        )
+        result.get("query_info", {}).setdefault("retrieval_strategy", "vector_kg")
+    elif query_mode == "rerank":
+        result = await _perform_knowledge_query_rerank(
+            query=query, top_k=top_k, kb_id=kb_id, kb_name=kb_name,
+            user_id=user_id, max_results=max_results, request_id=request_id,
+        )
+        result.get("query_info", {}).setdefault("retrieval_strategy", "rrf")
+    else:
+        raise ValueError(f"query_mode '{query_mode}' does not support retrieval-only access")
+
+    result.pop("_topk_chunk", None)
+    result.pop("_chunk_data_map", None)
+    result.pop("_chunk_to_db_prefix", None)
+    return result
+
+
+# ---------------------------------------------------------------------------
 # Public entry point — mode dispatcher
 # ---------------------------------------------------------------------------
 
