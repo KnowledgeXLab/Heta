@@ -316,33 +316,25 @@ def perform_single_dataset_query(
                         request_id, dataset, name, exc_info=True,
                     )
 
-        # Stage 3: composite chunk scoring
-        if chunks_res:
-            defaults = get_query_defaults()
-            similarity_weight = defaults["similarity_weight"]
-            occur_weight = defaults["occur_weight"]
-            counter = Counter(chunks_res)
-            chunk_scores = {
-                cid: precomputed_scores.get(cid, 0.0) * similarity_weight
-                + occur * occur_weight
-                for cid, occur in counter.items()
-            }
-            top_chunk_ids = get_top_k_items(chunk_scores, top_k)
-            return {
-                "chunks": (list(top_chunk_ids), {c: chunk_scores[c] for c in top_chunk_ids}),
-                "kg": (kg_res, use_db),
-                "entities": entity_res,
-                "relations": relation_res,
-                "sql_result": sql_results,
-            }
-
-        # Fallback: no KG-boosted chunks — use pure vector ranking
-        top_ids = allowed_chunk_ids[:top_k]
+        # Stage 3: composite chunk scoring over the union of vector-similar
+        # and graph-linked chunks, so vector hits aren't dropped just
+        # because they weren't reached by the KG.
+        defaults = get_query_defaults()
+        similarity_weight = defaults["similarity_weight"]
+        occur_weight = defaults["occur_weight"]
+        counter = Counter(chunks_res)
+        candidate_ids = set(allowed_chunk_ids) | set(counter)
+        chunk_scores = {
+            cid: precomputed_scores.get(cid, 0.0) * similarity_weight
+            + counter.get(cid, 0) * occur_weight
+            for cid in candidate_ids
+        }
+        top_chunk_ids = get_top_k_items(chunk_scores, top_k)
         return {
-            "chunks": (top_ids, {c: precomputed_scores.get(c, 0.0) for c in top_ids}),
+            "chunks": (list(top_chunk_ids), {c: chunk_scores[c] for c in top_chunk_ids}),
             "kg": (kg_res, use_db),
-            "entities": [],
-            "relations": [],
+            "entities": entity_res,
+            "relations": relation_res,
             "sql_result": sql_results,
         }
 
