@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 import uuid
 from collections import Counter
@@ -252,12 +253,19 @@ def perform_single_dataset_query(
         1. (parallel) chunk vector pre-filter + KG retrieval — the vector
            pre-filter is skipped entirely when ``similarity_weight`` is 0
            (pure graph retrieval), and the KG retrieval is skipped entirely
-           when ``occur_weight`` is 0 (pure vector retrieval); see Stage 3.
+           when ``similarity_weight`` is 1 (pure vector retrieval, i.e. the
+           derived occurrence weight is 0); see Stage 3.
         2. (parallel) DB batch lookup + table-level SQL queries — the batch
            lookup expands one-hop neighbors unless ``enable_hop_expansion``
            is false, in which case only directly matched entities/relations
            are used.
-        3. composite chunk scoring → top-K selection
+        3. composite chunk scoring → top-K selection. ``similarity_weight``
+           is a single fusion weight in ``[0, 1]``; only the sim:occur ratio
+           affects ranking, so the occurrence share is ``1 - similarity_weight``
+           rather than an independently configured parameter. Raw KG
+           occurrence counts are log-normalized (``log1p``, scaled by the max
+           log1p count in the candidate pool) into ``[0, 1]`` before
+           weighting, to align their range with the bounded similarity score.
     """
     # All DB artifacts are prefixed with {kb_name}__{dataset}
     db_prefix = f"{kb_name}__{dataset}"
@@ -272,10 +280,10 @@ def perform_single_dataset_query(
 
     defaults = get_query_defaults()
     similarity_weight = defaults["similarity_weight"]
-    occur_weight = defaults["occur_weight"]
+    occur_weight = 1 - similarity_weight
     expand_hops = defaults.get("enable_hop_expansion", True)
     pure_graph = similarity_weight == 0
-    pure_vector = occur_weight == 0 and not pure_graph
+    pure_vector = similarity_weight == 1
 
     try:
         # Stage 1: chunk pre-filter + KG retrieval — one side is skipped
@@ -351,11 +359,16 @@ def perform_single_dataset_query(
         # allowed_chunk_ids/precomputed_scores are empty, so this collapses to
         # graph-occurrence-only scoring; in pure_vector mode chunks_res is
         # empty, so it collapses to vector-similarity-only scoring.
+        # Occurrence counts are log-normalized (log1p, then scaled by the max
+        # log1p count in this candidate pool) into [0, 1] before weighting,
+        # to align their range with the bounded similarity score.
         counter = Counter(chunks_res)
         candidate_ids = set(allowed_chunk_ids) | set(counter)
+        max_occur_log = math.log1p(max(counter.values())) if counter else 0.0
         chunk_scores = {
             cid: precomputed_scores.get(cid, 0.0) * similarity_weight
-            + counter.get(cid, 0) * occur_weight
+            + (math.log1p(counter.get(cid, 0)) / max_occur_log if max_occur_log > 0 else 0.0)
+            * occur_weight
             for cid in candidate_ids
         }
         top_chunk_ids = get_top_k_items(chunk_scores, top_k)
@@ -397,7 +410,7 @@ async def perform_knowledge_query(  # noqa: PLR0912, PLR0915
         defaults = get_query_defaults()
         threshold = defaults["threshold"]
         similarity_weight = defaults["similarity_weight"]
-        occur_weight = defaults["occur_weight"]
+        occur_weight = 1 - similarity_weight
         top_k = top_k or defaults["top_k"]
 
         # Compute embedding once
@@ -457,10 +470,11 @@ async def perform_knowledge_query(  # noqa: PLR0912, PLR0915
         )
 
         # Global chunk re-scoring — per-dataset scores returned above are
-        # already composite (similarity_weight * vector_score + occur_weight
-        # * graph_hits), so we just select the global top-K across datasets
-        # rather than re-applying the weights a second time. Re-applying
-        # similarity_weight here would collapse all rankings to a constant
+        # already composite (similarity_weight * vector_score + (1 -
+        # similarity_weight) * log1p(graph_hits)), so we just select the
+        # global top-K across datasets rather than re-applying the weights a
+        # second time. Re-applying similarity_weight here would collapse all
+        # rankings to a constant
         # when similarity_weight == 0 (pure-graph mode), losing the
         # graph-occurrence signal computed per dataset.
         t_score = time.time()
@@ -998,7 +1012,7 @@ def _perform_single_dataset_query_rerank(
         # RRF scores are O(1/k) ≈ 0.003–0.016 for k=60; scale occur_weight down
         # by k so one occurrence ≈ a rank-1 RRF contribution rather than ~60×.
         if chunks_res:
-            occur_weight = defaults["occur_weight"] / 60.0
+            occur_weight = (1 - defaults["similarity_weight"]) / 60.0
             counter = Counter(chunks_res)
             for cid, cnt in counter.items():
                 rrf_scores[cid] = rrf_scores.get(cid, 0.0) + cnt * occur_weight

@@ -116,8 +116,7 @@ Default retrieval parameters when the caller does not specify them.
 |-----|---------|-------------|
 | `hetadb.query_defaults.top_k` | `10` | Vector candidate pool size per query |
 | `hetadb.query_defaults.threshold` | `0.0` | Minimum similarity score to include a result |
-| `hetadb.query_defaults.similarity_weight` | `1.5` | Weight multiplier for vector similarity scores |
-| `hetadb.query_defaults.occur_weight` | `1.0` | Weight multiplier for KG occurrence counts |
+| `hetadb.query_defaults.similarity_weight` | `0.6` | Vector-similarity share of the naive-mode chunk fusion score, in `[0, 1]`. The KG-occurrence share is `1 - similarity_weight` (occurrence counts are `log1p`-normalized and scaled into `[0, 1]` before weighting, to align their range with similarity); only the sim:occur ratio affects ranking, so this is the only weight exposed. `0` = pure graph retrieval, `1` = pure vector retrieval. |
 | `hetadb.query_defaults.reranker_url` | *(unset)* | Base URL of a self-hosted cross-encoder reranker service. Required to enable full `rerank` mode; if unset, `rerank` falls back to RRF ordering without cross-encoder scoring. Expected API: `POST /rerank` with body `{"pairs": [["query", "doc"], ...]}` returning `{"scores": [...]}`. Recommended model: Qwen3-Reranker. |
 
 #### `hetadb.search_params`

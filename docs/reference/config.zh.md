@@ -116,8 +116,7 @@ Heta 的配置由两个文件控制：
 |------|--------|------|
 | `hetadb.query_defaults.top_k` | `10` | 每次查询的向量候选池大小 |
 | `hetadb.query_defaults.threshold` | `0.0` | 结果包含的最低相似度分数 |
-| `hetadb.query_defaults.similarity_weight` | `1.5` | 向量相似度得分的权重系数 |
-| `hetadb.query_defaults.occur_weight` | `1.0` | 知识图谱出现次数的权重系数 |
+| `hetadb.query_defaults.similarity_weight` | `0.6` | naive 模式 chunk 融合分数中向量相似度的占比，范围 `[0, 1]`。图谱出现次数占比为 `1 - similarity_weight`（出现次数先做 `log1p` 归一化并缩放到 `[0, 1]`，与相似度的取值范围对齐，再加权）；由于排名只取决于二者的比值，因此只暴露这一个权重参数。`0` 为纯图谱检索，`1` 为纯向量检索。 |
 | `hetadb.query_defaults.reranker_url` | *(未设置)* | 自托管交叉编码器重排服务的地址。`rerank` 模式的完整功能依赖此配置；未设置时 `rerank` 模式将退化为纯 RRF 排序，不执行交叉编码器打分。接口规范：`POST /rerank`，请求体 `{"pairs": [["query", "doc"], ...]}`，响应体 `{"scores": [...]}`。推荐模型：Qwen3-Reranker。 |
 
 #### `hetadb.search_params`

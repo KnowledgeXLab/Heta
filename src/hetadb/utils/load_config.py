@@ -120,14 +120,20 @@ def get_oss_config() -> dict[str, Any]:
 
 
 def get_query_defaults() -> dict[str, Any]:
-    """Return query default parameters (top_k, threshold, weights)."""
+    """Return query default parameters (top_k, threshold, weights).
+
+    ``similarity_weight`` is the vector-similarity share of the naive-mode
+    chunk fusion score, in ``[0, 1]``; the KG-occurrence share is
+    ``1 - similarity_weight`` (derived by callers) rather than an
+    independently configured value, since only the sim:occur ratio affects
+    ranking.
+    """
     _ensure_loaded()
     with _config_lock:
         return _config["project"].get("query_defaults", {
             "top_k": 10,
             "threshold": 0.0,
-            "similarity_weight": 1.5,
-            "occur_weight": 1.0,
+            "similarity_weight": 0.6,
             "enable_hop_expansion": True,
         })
 

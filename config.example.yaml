@@ -155,8 +155,7 @@ hetadb:
   query_defaults:
     top_k: 10
     threshold: 0.0
-    similarity_weight: 1.5  # Set to 0 for pure graph retrieval (skips vector chunk pre-filter)
-    occur_weight: 1.0  # Set to 0 for pure vector retrieval (skips KG retrieval)
+    similarity_weight: 0.6  # Vector-similarity share of the fusion score, in [0,1]; the KG-occurrence share is 1 - similarity_weight (occurrence count is log1p-normalized and scaled into [0,1] before weighting). Set to 0 for pure graph retrieval (skips vector chunk pre-filter), 1 for pure vector retrieval (skips KG retrieval)
     enable_hop_expansion: true  # Expand one-hop neighbors after KG retrieval (relation context + chunk recall); set to false to use only direct hits
     reranker_url: ""  # Optional: fill in your reranker service URL to enable reranking
 
