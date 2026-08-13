@@ -468,8 +468,14 @@ class OptimizedKbQuery:
         relation_table: str,
         allowed_chunk_ids: list[str] | None = None,
         dataset: str | None = None,
+        expand_hops: bool = True,
     ) -> tuple[list[list[str]], list[list[str]], list[str]]:
         """Batch-query entities, relations, and chunk IDs from PostgreSQL.
+
+        When *expand_hops* is True (default), matched entities/relations are
+        expanded with their one-hop neighbors — both for the returned
+        entity/relation context and for chunk recall. When False, only the
+        directly matched items in *res* are used.
 
         Returns:
             ``(entities, relations, chunk_ids)``
@@ -507,36 +513,64 @@ class OptimizedKbQuery:
 
             # One-hop relations for matched entities
             relation_map: dict[str, list] = {}
-            node_names = [e["node_name"] for e in entity_map.values()]
-            if node_names:
-                cur.execute(
-                    f"SELECT node_id, node1, node2, semantics, description FROM {relation_table}"
-                    " WHERE node1 = ANY(%s) OR node2 = ANY(%s)",
-                    (node_names, node_names),
-                )
-                for row in cur.fetchall():
-                    relation_map.setdefault(row["node1"], []).append(row)
-                    if row["node2"] != row["node1"]:
-                        relation_map.setdefault(row["node2"], []).append(row)
-
-            # Collect remaining entity names from relations
-            all_node_names = set()
-            for rel in triple_relation_map.values():
-                all_node_names.add(rel["node1"])
-                all_node_names.add(rel["node2"])
-            all_node_names -= set(node_names)
-
             all_entities: dict[str, Any] = {}
-            if all_node_names:
-                cur.execute(
-                    f"SELECT node_id, node_name, description FROM {entity_table} WHERE node_name = ANY(%s)",
-                    (list(all_node_names),),
-                )
-                for row in cur.fetchall():
-                    all_entities[row["node_name"]] = row
+            neighbor_cluster_ids: set[str] = set()
 
-            # Cluster → chunk mapping
-            unique_cluster_ids = list({item["id"] for item in res})
+            if expand_hops:
+                node_names = [e["node_name"] for e in entity_map.values()]
+                if node_names:
+                    cur.execute(
+                        f"SELECT node_id, node1, node2, semantics, description FROM {relation_table}"
+                        " WHERE node1 = ANY(%s) OR node2 = ANY(%s)",
+                        (node_names, node_names),
+                    )
+                    for row in cur.fetchall():
+                        relation_map.setdefault(row["node1"], []).append(row)
+                        if row["node2"] != row["node1"]:
+                            relation_map.setdefault(row["node2"], []).append(row)
+
+                # Collect neighbor entity names: endpoints of matched relations,
+                # plus endpoints of the one-hop relations found above.
+                all_node_names = set()
+                for rel in triple_relation_map.values():
+                    all_node_names.add(rel["node1"])
+                    all_node_names.add(rel["node2"])
+                for rels in relation_map.values():
+                    for rel in rels[:20]:
+                        all_node_names.add(rel["node1"])
+                        all_node_names.add(rel["node2"])
+                all_node_names -= set(node_names)
+
+                if all_node_names:
+                    cur.execute(
+                        f"SELECT node_id, node_name, description FROM {entity_table} WHERE node_name = ANY(%s)",
+                        (list(all_node_names),),
+                    )
+                    for row in cur.fetchall():
+                        all_entities[row["node_name"]] = row
+
+                # One-hop neighbor expansion for chunk recall:
+                #   - matched entity  → its one-hop relations + the entity on the
+                #     other end of each relation
+                #   - matched relation → its two endpoint entities
+                entities_by_name = {e["node_name"]: e for e in entity_map.values()}
+                entities_by_name.update(all_entities)
+
+                for rels in relation_map.values():
+                    for rel in rels[:20]:
+                        neighbor_cluster_ids.add(rel["node_id"])
+                        for name in (rel["node1"], rel["node2"]):
+                            neighbor = entities_by_name.get(name)
+                            if neighbor:
+                                neighbor_cluster_ids.add(neighbor["node_id"])
+                for rel in triple_relation_map.values():
+                    for name in (rel["node1"], rel["node2"]):
+                        neighbor = entities_by_name.get(name)
+                        if neighbor:
+                            neighbor_cluster_ids.add(neighbor["node_id"])
+
+            # Cluster → chunk mapping (direct hits + one-hop neighbors, if expanded)
+            unique_cluster_ids = list({item["id"] for item in res} | neighbor_cluster_ids)
             chunk_ids = self._query_chunk_ids_by_cluster_ids(unique_cluster_ids, dataset, cur)
 
             # Parse

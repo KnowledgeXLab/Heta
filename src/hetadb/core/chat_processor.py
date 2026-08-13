@@ -253,7 +253,10 @@ def perform_single_dataset_query(
            pre-filter is skipped entirely when ``similarity_weight`` is 0
            (pure graph retrieval), and the KG retrieval is skipped entirely
            when ``occur_weight`` is 0 (pure vector retrieval); see Stage 3.
-        2. (parallel) DB batch lookup + table-level SQL queries
+        2. (parallel) DB batch lookup + table-level SQL queries — the batch
+           lookup expands one-hop neighbors unless ``enable_hop_expansion``
+           is false, in which case only directly matched entities/relations
+           are used.
         3. composite chunk scoring → top-K selection
     """
     # All DB artifacts are prefixed with {kb_name}__{dataset}
@@ -270,6 +273,7 @@ def perform_single_dataset_query(
     defaults = get_query_defaults()
     similarity_weight = defaults["similarity_weight"]
     occur_weight = defaults["occur_weight"]
+    expand_hops = defaults.get("enable_hop_expansion", True)
     pure_graph = similarity_weight == 0
     pure_vector = occur_weight == 0 and not pure_graph
 
@@ -322,6 +326,7 @@ def perform_single_dataset_query(
                     f"{db_prefix}_relations",
                     allowed_chunk_ids=allowed_chunk_ids,
                     dataset=db_prefix,
+                    expand_hops=expand_hops,
                 )
             if use_db:
                 futures["sql"] = pool.submit(
@@ -931,6 +936,8 @@ def _perform_single_dataset_query_rerank(
     """BM25 + vector retrieval with RRF fusion — no SQL."""
     db_prefix = f"{kb_name}__{dataset}"
     empty_result = {"chunks": ([], {}), "kg": ([], False), "entities": [], "relations": [], "sql_result": None}
+    defaults = get_query_defaults()
+    expand_hops = defaults.get("enable_hop_expansion", True)
 
     try:
         # Stage 1: parallel vector search + BM25 search
@@ -968,6 +975,7 @@ def _perform_single_dataset_query_rerank(
                     f"{db_prefix}_relations",
                     allowed_chunk_ids=candidate_ids,
                     dataset=db_prefix,
+                    expand_hops=expand_hops,
                 )
             if use_db:
                 futures["sql"] = pool.submit(
@@ -990,7 +998,6 @@ def _perform_single_dataset_query_rerank(
         # RRF scores are O(1/k) ≈ 0.003–0.016 for k=60; scale occur_weight down
         # by k so one occurrence ≈ a rank-1 RRF contribution rather than ~60×.
         if chunks_res:
-            defaults = get_query_defaults()
             occur_weight = defaults["occur_weight"] / 60.0
             counter = Counter(chunks_res)
             for cid, cnt in counter.items():

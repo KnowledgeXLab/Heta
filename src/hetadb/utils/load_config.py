@@ -128,6 +128,7 @@ def get_query_defaults() -> dict[str, Any]:
             "threshold": 0.0,
             "similarity_weight": 1.5,
             "occur_weight": 1.0,
+            "enable_hop_expansion": True,
         })
 
 

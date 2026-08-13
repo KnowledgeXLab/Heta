@@ -132,10 +132,11 @@ hetadb:
   parse_max_workers: 2
 
   query_defaults:
-    top_k: 10
+    top_k: 10           # 1. 作用于图谱侧检索，均分后分别限制实体和关系初次匹配的数量; 2. naive模式时单数据集的候选数
     threshold: 0.0
     similarity_weight: 1.5  # 设为 0 可启用纯图谱检索（跳过向量 chunk 预筛选）
     occur_weight: 1.0  # 设为 0 可启用纯向量检索（跳过图谱检索）
+    enable_hop_expansion: true  # 图谱命中后是否扩展一跳邻居（关系上下文 + chunk 召回）；设为 false 只用直接命中的实体/关系
     reranker_url: ""    # Optional: fill in your reranker service URL to enable reranking
 
   search_params:

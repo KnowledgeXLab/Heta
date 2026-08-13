@@ -157,6 +157,7 @@ hetadb:
     threshold: 0.0
     similarity_weight: 1.5  # Set to 0 for pure graph retrieval (skips vector chunk pre-filter)
     occur_weight: 1.0  # Set to 0 for pure vector retrieval (skips KG retrieval)
+    enable_hop_expansion: true  # Expand one-hop neighbors after KG retrieval (relation context + chunk recall); set to false to use only direct hits
     reranker_url: ""  # Optional: fill in your reranker service URL to enable reranking
 
   search_params:
