@@ -46,7 +46,7 @@ parameter:
 
     # Worker count for chunk_directory/write_batches_to_file processing.
     # This only affects chunk generation inside one dataset.
-    max_workers: 16
+    max_workers: 128
 
     # Number of nearest chunk candidates retrieved from Milvus during
     # original-chunk merge.
@@ -80,11 +80,11 @@ parameter:
 
     # Number of chunk records buffered before graph extraction flushes node and
     # relation data to disk.
-    batch_size: 500
+    batch_size: 1000
 
     # Concurrent LLM workers used by batch_extract_kg_from_chunks.
     # This is one of the main throughput / API-pressure controls.
-    max_workers: 40
+    max_workers: 160
 
     # Maximum output file size for node/relation JSONL rolling.
     # Used by the graph extraction file managers, not by input chunk loading.
@@ -124,7 +124,7 @@ parameter:
       sim_threshold: 0.85
 
       # LLM temperature used in node merge decisions.
-      temperature: 0.1
+      temperature: 0
 
     # Relation merge thresholds
     rel_merge:
@@ -135,4 +135,4 @@ parameter:
       sim_threshold: 0.85
 
       # LLM temperature used in relation merge decisions.
-      temperature: 0.1
+      temperature: 0
